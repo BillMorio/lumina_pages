@@ -28,9 +28,9 @@ function liveDuration(startIso: string) {
 const ACTION_LABEL: Record<string, string> = {
   login: "logged in",
   logout: "logged out",
-  "profile.create": "created profile",
-  "profile.update": "edited profile",
-  "profile.delete": "deleted profile",
+  "profile.create": "created IP",
+  "profile.update": "edited IP",
+  "profile.delete": "deleted IP",
   "account.create": "added account",
   "account.update": "edited account",
   "account.delete": "deleted account",
@@ -38,6 +38,9 @@ const ACTION_LABEL: Record<string, string> = {
   "account.stop": "stopped account",
   "account.cookies_import": "imported session for",
   "account.cookies_clear": "cleared session for",
+  "project.create": "created project",
+  "project.update": "edited project",
+  "project.delete": "deleted project",
 }
 
 function describe(action: string, meta: Record<string, unknown> | null): string {
@@ -48,6 +51,10 @@ function describe(action: string, meta: Record<string, unknown> | null): string 
   if (meta.username) bits.push(`@${meta.username}`)
   if (meta.platform) bits.push(`(${meta.platform})`)
   if (typeof meta.count === "number" && action.startsWith("account.cookies")) bits.push(`· ${meta.count} cookies`)
+  // Deleting a project detaches accounts rather than removing them — say how many.
+  if (action === "project.delete" && typeof meta.detachedAccounts === "number" && meta.detachedAccounts > 0) {
+    bits.push(`· ${meta.detachedAccounts} account${meta.detachedAccounts === 1 ? "" : "s"} now unassigned`)
+  }
   return bits.length ? `${label} ${bits.join(" ")}` : label
 }
 
@@ -55,16 +62,16 @@ export default async function ActivityPage() {
   const [sessions, activity] = await Promise.all([listAccountSessions(200), listActivity(200)])
 
   return (
-    <>
-      <div className="topbar">
+    <div className="content">
+      <header className="topbar">
         <div>
-          <h1>Activity</h1>
-          <div className="subtitle">Browser sessions per account — who launched what, on which IP, and for how long.</div>
+          <div className="eyebrow">Log</div>
+          <h1>Activity <em>and sessions</em></h1>
+          <p className="subtitle">Browser sessions per account — who launched what, on which IP, and for how long.</p>
         </div>
-      </div>
+      </header>
 
-      <div className="content">
-        <div className="activity-cols">
+      <div className="activity-cols">
           <div className="activity-panel">
             <div className="panel-head">Browser sessions</div>
             {sessions.length === 0 ? (
@@ -83,9 +90,7 @@ export default async function ActivityPage() {
                         {s.profileName ? `on ${s.profileName}` : "profile unknown"} · launched by {s.launchedByUsername || "unknown"}
                       </div>
                     </div>
-                    <span className={`status-pill xs ${s.endedAt ? "idle" : "running"}`}>
-                      <span className={`dot ${s.endedAt ? "" : "live"}`} />
-                    </span>
+                    <span className={`dot ${s.endedAt ? "" : "live"}`} />
                     <span className="session-duration">
                       {s.endedAt ? (s.durationSeconds != null ? formatSeconds(s.durationSeconds) : "—") : `${liveDuration(s.startedAt)} (running)`}
                     </span>
@@ -116,7 +121,6 @@ export default async function ActivityPage() {
             )}
           </div>
         </div>
-      </div>
-    </>
+    </div>
   )
 }

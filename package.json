@@ -7,6 +7,8 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start",
+    "backup": "node --env-file=.env.local scripts/backup-db.mjs",
+    "restore": "node --env-file=.env.local scripts/restore-db.mjs",
     "postinstall": "playwright install chromium"
   },
   "dependencies": {

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import Image from "next/image"
 
 export default function LoginPage() {
   const router = useRouter()
@@ -35,7 +36,7 @@ export default function LoginPage() {
     <div className="auth-shell">
       <form className="auth-card" onSubmit={submit}>
         <div className="brand" style={{ padding: "0 0 22px", justifyContent: "center" }}>
-          <div className="brand-mark">L</div>
+          <div className="brand-mark"><Image src="/logo.webp" alt="" width={20} height={20} /></div>
           <div className="brand-name">
             Lumina Pages
             <small>Account manager</small>
@@ -45,7 +46,7 @@ export default function LoginPage() {
         <p className="auth-sub">
           {setupRequired
             ? "No operators exist yet — the first account created here becomes the admin."
-            : "Sign in to see and run your team's profiles."}
+            : "Sign in to see and run your team's IPs."}
         </p>
         {error && <div style={{ color: "var(--red)", fontSize: 13, marginBottom: 12 }}>{error}</div>}
         <div className="field">

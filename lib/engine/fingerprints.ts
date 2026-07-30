@@ -54,6 +54,15 @@ export const FINGERPRINTS: Record<string, Fingerprint> = {
     timezoneId: "Europe/London",
     platform: "Win32",
   },
+  "ro-win": {
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    viewport: { width: 1366, height: 768 },
+    deviceScaleFactor: 1,
+    locale: "ro-RO",
+    timezoneId: "Europe/Bucharest",
+    platform: "Win32",
+  },
 }
 
 export const FINGERPRINT_PRESETS = Object.keys(FINGERPRINTS)

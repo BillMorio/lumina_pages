@@ -54,9 +54,30 @@ export type ProfileInput = {
   notes?: string | null
 }
 
+// A client/campaign an account is worked for. Deliberately hung off the
+// ACCOUNT, not the profile: a profile is an IP identity, and a warmed, trusted
+// IP identity is valuable enough to reuse across clients — pinning the project
+// to the profile would forbid that. See the cross-project warning in
+// ProfileCard: two projects sharing one IP is a footprint-linkage risk worth
+// surfacing, not a thing to make structurally impossible.
+export type Project = {
+  id: number
+  name: string
+  color: string
+  notes: string | null
+  created_at: string
+}
+
+export type ProjectInput = {
+  name: string
+  color?: string
+  notes?: string | null
+}
+
 export type Account = {
   id: number
   profile_id: number
+  project_id: number | null
   platform: string
   username: string
   password: string | null
@@ -73,6 +94,7 @@ export type Account = {
 export type AccountInput = {
   platform: string
   username: string
+  project_id?: number | null
   password?: string | null
   email?: string | null
   twofa?: string | null
@@ -184,6 +206,26 @@ async function ensureSchema(): Promise<void> {
   `)
   await p.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS host TEXT;`)
   await p.query(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#6366f1',
+      notes TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `)
+  // Case-insensitive uniqueness — without it you accumulate "Adobe", "adobe",
+  // "ADOBE" as three separate projects and the filter fragments.
+  await p.query(`CREATE UNIQUE INDEX IF NOT EXISTS projects_name_lower_idx ON projects (lower(name));`)
+  // Nullable + ON DELETE SET NULL: every account that existed before projects
+  // stays valid and simply reads as Unassigned, and deleting a project must
+  // never cascade into deleting real accounts (or their sessions).
+  await p.query(`
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS project_id
+      INTEGER REFERENCES projects(id) ON DELETE SET NULL;
+  `)
+  await p.query(`CREATE INDEX IF NOT EXISTS accounts_project_id_idx ON accounts (project_id);`)
+  await p.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -277,6 +319,61 @@ export function profileDir(id: number): string {
   return dir
 }
 
+// ── Projects ──────────────────────────────────────────────────────────────
+
+export function listProjects(): Promise<Project[]> {
+  return q<Project>("SELECT * FROM projects ORDER BY name ASC")
+}
+
+// Account counts per project, for the filter's "(n)" labels. Returned
+// separately from listProjects so the plain list stays cheap.
+export async function projectAccountCounts(): Promise<Record<string, number>> {
+  const rows = await q<{ project_id: number | null; n: string }>(
+    "SELECT project_id, COUNT(*) as n FROM accounts GROUP BY project_id",
+  )
+  const out: Record<string, number> = {}
+  for (const r of rows) out[r.project_id === null ? "none" : String(r.project_id)] = Number(r.n)
+  return out
+}
+
+export function getProject(id: number): Promise<Project | undefined> {
+  return q1<Project>("SELECT * FROM projects WHERE id = $1", [id])
+}
+
+export function findProjectByName(name: string): Promise<Project | undefined> {
+  return q1<Project>("SELECT * FROM projects WHERE lower(name) = lower($1)", [name])
+}
+
+export function createProject(input: ProjectInput): Promise<Project> {
+  return q1<Project>(
+    "INSERT INTO projects (name, color, notes) VALUES ($1, $2, $3) RETURNING *",
+    [input.name, input.color ?? "#6366f1", input.notes ?? null],
+  ) as Promise<Project>
+}
+
+export async function updateProject(id: number, patch: Partial<ProjectInput>): Promise<Project | undefined> {
+  const allowed = ["name", "color", "notes"] as const
+  const sets: string[] = []
+  const params: unknown[] = []
+  for (const key of allowed) {
+    const v = (patch as Record<string, unknown>)[key]
+    if (v === undefined) continue
+    params.push(v)
+    sets.push(`${key} = $${params.length}`)
+  }
+  if (!sets.length) return getProject(id)
+  params.push(id)
+  return q1<Project>(`UPDATE projects SET ${sets.join(", ")} WHERE id = $${params.length} RETURNING *`, params)
+}
+
+// Deletes the project only. Its accounts survive and fall back to Unassigned
+// (accounts.project_id is ON DELETE SET NULL) — deleting a client must never
+// take working accounts and their warmed sessions with it.
+export async function deleteProject(id: number): Promise<boolean> {
+  const rows = await q("DELETE FROM projects WHERE id = $1 RETURNING id", [id])
+  return rows.length > 0
+}
+
 // ── Accounts ──────────────────────────────────────────────────────────────
 
 export function listAccounts(profileId: number): Promise<Account[]> {
@@ -293,9 +390,9 @@ export function getAccount(id: number): Promise<Account | undefined> {
 
 export function createAccount(profileId: number, input: AccountInput): Promise<Account> {
   return q1<Account>(
-    `INSERT INTO accounts (profile_id, platform, username, password, email, twofa, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [profileId, input.platform, input.username, input.password ?? null, input.email ?? null, input.twofa ?? null, input.notes ?? null],
+    `INSERT INTO accounts (profile_id, project_id, platform, username, password, email, twofa, notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [profileId, input.project_id ?? null, input.platform, input.username, input.password ?? null, input.email ?? null, input.twofa ?? null, input.notes ?? null],
   ) as Promise<Account>
 }
 
@@ -303,7 +400,7 @@ export async function updateAccount(
   id: number,
   patch: Partial<AccountInput> & { status?: string; last_used_at?: string; pid?: number | null; host?: string | null },
 ): Promise<Account | undefined> {
-  const allowed = ["platform", "username", "password", "email", "twofa", "notes", "status", "last_used_at", "pid", "host"] as const
+  const allowed = ["platform", "username", "project_id", "password", "email", "twofa", "notes", "status", "last_used_at", "pid", "host"] as const
   const sets: string[] = []
   const params: unknown[] = []
   for (const key of allowed) {

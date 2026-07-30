@@ -14,13 +14,19 @@ phones in another country, driven over laggy AnyDesk/UltraViewer). Each operator
 their **own computer** and launches real local browser windows; a shared Postgres database (Neon)
 keeps everyone's profiles/accounts/activity in sync.
 
-Two entities:
+Three entities:
 - **Profile** = one IP identity = **{ fingerprint preset + a bound proxy + timezone }**. This is
   what must stay consistent for anti-ban.
 - **Account** = one platform login riding on a profile = **{ username/password/2FA + its own
   cookies + its own isolated persistent browser session }**. A single profile (one IP) can hold
   several accounts — e.g. 3 Instagram logins — each launched independently but always through its
   parent profile's proxy + fingerprint, capped at **3 accounts per platform per profile**.
+- **Project** = the client/campaign an **account** works for. Optional (`accounts.project_id` is
+  nullable — accounts with none read as *Unassigned*). Deliberately hung off the account, **not**
+  the profile: a warmed, trusted IP identity is valuable enough to reuse across clients, and
+  pinning the project to the profile would forbid that. The flip side is that one IP *can* end up
+  carrying two clients — which is a real footprint-linkage risk, so the UI warns about it rather
+  than making it impossible (see §7, §10).
 
 **Proven premise:** a single burner IG account run this way (consistent residential IP + stealth
 browser, human behaviour) survived weeks of daily use with no ban. This app productizes that.
@@ -55,8 +61,21 @@ Working today:
   enough (pid 4821 means nothing on a machine that didn't spawn it). Each launch stamps `host`
   (the machine's hostname); a mismatch means "running elsewhere" — trusted from the DB rather than
   probed locally, and stop requests from the wrong machine are refused.
+- **Projects (client/campaign grouping)** — each account can be filed under a project, set from a
+  dropdown-with-inline-create in the account modal (so "create the project first, then add accounts
+  to it" and "add an account, then file it" are the same single code path, not two flows). The
+  Profiles page has a project filter, persisted in the URL as `?project=<id>` (or `none` for
+  Unassigned) so an operator can paste the exact view they're looking at to a teammate. Deleting a
+  project detaches its accounts back to Unassigned — it never cascades into deleting accounts or
+  their warmed sessions.
+- **Cross-project IP warning** — if one profile carries accounts for more than one project, its
+  cluster header shows a red `N projects on 1 IP` warning. That's the association platforms look
+  for, so it's flagged louder than the existing amber shared-IP notice.
+- **Backup/restore scripts** — `npm run backup` dumps every table to gitignored
+  `data/backups/<timestamp>/` JSON (no `pg_dump` needed); `npm run restore <dir>` is a dry run by
+  default and needs `--yes` to actually write.
 - Local web dashboard (Next.js) — profile clusters with per-platform account groups, platform
-  tabs, search, live status, launch/stop/edit/delete.
+  tabs, project filter, search, live status, launch/stop/edit/delete.
 
 **Not built yet:** everything in the sidebar marked "SOON" (Warm-up, Posting, Content, Schedule,
 Analytics, Proxies). See §8 Roadmap.
@@ -81,6 +100,12 @@ not through git.
 
 First visit to `/login` on a fresh (empty) database prompts you to create the admin account.
 Everyone after that logs in normally; an admin can register teammates from the same flow.
+
+**Before any schema change, back up:** `npm run backup` writes every table to
+`data/backups/<timestamp>/` as JSON (gitignored — it contains account passwords, 2FA secrets and
+proxy creds). `npm run restore data/backups/<timestamp>` prints what it *would* do; add `--yes` to
+actually restore (it wipes and reloads every table in the dump, in one transaction). The DB is
+shared across the whole team, so a bad migration hits everyone at once — the backup takes seconds.
 
 To test a launch you need a working proxy. Create a profile with a proxy (`http://host:port` +
 user/pass), add an account to it, click Launch, and confirm the runner logs `egress IP = <proxy ip>`
@@ -160,7 +185,11 @@ but only when `host` matches the current machine).
 require a logged-in user
 - `profiles/route.ts` — GET (list, with nested `accounts`) / POST (create profile).
 - `profiles/[id]/route.ts` — GET / PUT (edit; 409 if any of its accounts are running) / DELETE.
-- `profiles/[id]/accounts/route.ts` — POST (create account; 400 if that platform is at the cap).
+- `profiles/[id]/accounts/route.ts` — POST (create account; 400 if that platform is at the cap,
+  400 if `project_id` doesn't exist).
+- `projects/route.ts` — GET (list + per-project account counts) / POST (create; 409 on a
+  case-insensitive name clash). `projects/[id]/route.ts` — GET / PUT / DELETE (detaches accounts,
+  returns how many).
 - `accounts/[id]/route.ts` — GET / PUT (edit; 409 if running) / DELETE.
 - `accounts/[id]/launch/route.ts`, `.../stop/route.ts` — POST.
 - `accounts/[id]/cookies/route.ts` — GET (has a session?) / PUT `{cookies}` / DELETE.
@@ -191,9 +220,15 @@ require a logged-in user
 ## 7. Data model (Postgres / Neon)
 
 - `profiles` — `id, name, niche, fingerprint_preset, proxy_server, proxy_username, proxy_password,
-  timezone_override, notes, created_at`.
-- `accounts` — `id, profile_id, platform, username, password, email, twofa, notes,
-  status ('idle'|'running'), pid, host, created_at, last_used_at`.
+  timezone_override, notes, created_at`. **`niche` is the content vertical this IP posts about**
+  (it informs the fingerprint/proxy choice) — it is *not* the client. Labelled "Content niche" in
+  the UI specifically so it doesn't get filled in interchangeably with an account's project.
+- `projects` — `id, name, color, notes, created_at`. Unique on `lower(name)` — without it you
+  accumulate "Adobe"/"adobe"/"ADOBE" as three projects and the filter fragments.
+- `accounts` — `id, profile_id, project_id, platform, username, password, email, twofa, notes,
+  status ('idle'|'running'), pid, host, created_at, last_used_at`. `project_id` is
+  `NULL`-able and `ON DELETE SET NULL` — every account that predates projects stays valid and
+  reads as Unassigned, and deleting a project can never take accounts with it.
 - `users` — `id, username, password_hash, role ('admin'|'operator'), created_at`.
 - `login_sessions` — `id, user_id, token_hash, created_at, last_seen_at, ended_at`.
 - `activity_log` — `id, user_id, action, target_type, target_id, meta (json text), created_at`.
@@ -215,7 +250,9 @@ The sidebar already lists these as "SOON". Build them in this order; each builds
    mouse paths, variable scroll, action-rate caps. A naive loop gets accounts banned faster than no
    automation.
 3. **Posting + scheduling + content library.** This is the point of the product (theme pages live
-   on consistent posting). Two ban-critical pieces:
+   on consistent posting). **Scope these per project** — `accounts.project_id` exists precisely so
+   the content library, the scheduler's daily caps, and analytics can each be filtered to one
+   client without retrofitting the concept into three built features. Two ban-critical pieces:
    - **Content library** with **re-encode/dedup** — never post an exact-duplicate media hash
      (Meta/IG detect reposts); track what's posted where.
    - **Human-cadence scheduler** — per-account daily caps, slow ramp for new accounts, jittered
@@ -226,6 +263,14 @@ The sidebar already lists these as "SOON". Build them in this order; each builds
 
 ## 9. Gotchas / lessons (things that will bite you)
 
+- **A filtered view must never make a profile look emptier — or safer — than it is.** The project
+  and platform filters narrow `p.accounts`, but the `x/3` per-platform caps, the "N accounts on 1
+  IP" notice, and the cross-project warning all read from `allAccounts` (the unfiltered set) in
+  `ProfileCard`, and a `+N hidden by the current filter` line renders whenever they differ. If you
+  wire a new filter, pass the full set too — a filtered `1/3` count invites an operator to add a
+  fourth login to a platform that's already at the cap.
+- **`niche` (profile) vs `project` (account) are different axes.** Content vertical vs client. They
+  look interchangeable in a form; they aren't. Don't collapse them without migrating the data.
 - **Cookie reinjection clobbers evolved sessions.** `cookiesForLaunch()` re-reads the same static
   imported `cookies.json` on **every** launch and re-applies it via `context.addCookies()` — even
   if the browser's own persistent cookie jar has since rotated to a newer session token from real
