@@ -1,13 +1,12 @@
 // Per-account session cookies. Lets you import a warmed account's session
 // (paste the cookies from DevTools, or a { name: value } map like the burner
 // cookies.json) so an account launches ALREADY logged in. An account has one
-// fixed platform, so there's exactly one cookie file per account. Stored as a
-// raw JSON file under the account dir; normalized to Playwright cookies
-// (re-domained to the platform) at launch time.
+// fixed platform, so there's exactly one cookie snapshot per account. Stored
+// in the shared DB (accounts.cookies_json), NOT a local file — every operator's
+// machine sees the same imported session for an account; normalized to
+// Playwright cookies (re-domained to the platform) at launch time.
 
-import fs from "node:fs"
-import path from "node:path"
-import { accountDir, getAccount } from "./store"
+import { getAccount, setAccountCookies, clearAccountCookies } from "./store"
 
 export type PWCookie = {
   name: string; value: string; domain: string; path: string
@@ -24,25 +23,24 @@ const COOKIE_TARGETS: Record<string, string[]> = {
 }
 const HTTPONLY = new Set(["sessionid", "datr", "xs", "ds_user_id", "sid", "LOGIN_INFO", "HSID", "SSID"])
 
-function file(accountId: number): string {
-  return path.join(accountDir(accountId), "cookies.json")
+export async function setCookies(accountId: number, raw: unknown): Promise<void> {
+  await setAccountCookies(accountId, raw)
 }
-
-export function setCookies(accountId: number, raw: unknown): void {
-  fs.writeFileSync(file(accountId), JSON.stringify(raw, null, 2), "utf8")
-}
-export function getRawCookies(accountId: number): unknown | null {
+export async function getRawCookies(accountId: number): Promise<unknown | null> {
+  const account = await getAccount(accountId)
+  if (!account?.cookies_json) return null
   try {
-    return JSON.parse(fs.readFileSync(file(accountId), "utf8"))
+    return JSON.parse(account.cookies_json)
   } catch {
     return null
   }
 }
-export function deleteCookies(accountId: number): void {
-  try { fs.unlinkSync(file(accountId)) } catch {}
+export async function deleteCookies(accountId: number): Promise<void> {
+  await clearAccountCookies(accountId)
 }
-export function hasCookies(accountId: number): boolean {
-  return fs.existsSync(file(accountId))
+export async function hasCookies(accountId: number): Promise<boolean> {
+  const account = await getAccount(accountId)
+  return !!account?.cookies_json
 }
 
 // Accepts either a { name: value } object (burner format) or an array of cookie
@@ -72,6 +70,6 @@ export function normalizeForPlatform(raw: unknown, platform: string): PWCookie[]
 export async function cookiesForLaunch(accountId: number): Promise<PWCookie[]> {
   const account = await getAccount(accountId)
   if (!account) return []
-  const raw = getRawCookies(accountId)
+  const raw = await getRawCookies(accountId)
   return raw ? normalizeForPlatform(raw, account.platform) : []
 }

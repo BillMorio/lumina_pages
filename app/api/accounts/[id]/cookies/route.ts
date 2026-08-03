@@ -11,7 +11,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
   if (!user) return NextResponse.json({ error: "not authenticated" }, { status: 401 })
   const id = Number(params.id)
   if (!(await getAccount(id))) return NextResponse.json({ error: "not found" }, { status: 404 })
-  return NextResponse.json({ hasCookies: hasCookies(id) })
+  return NextResponse.json({ hasCookies: await hasCookies(id) })
 }
 
 export async function PUT(req: Request, { params }: { params: { id: string } }) {
@@ -36,7 +36,7 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   const count = Array.isArray(cookies) ? cookies.length : Object.keys(cookies).filter((k) => k !== "_comment").length
   if (count === 0) return NextResponse.json({ error: "No cookies found in the pasted JSON" }, { status: 400 })
 
-  setCookies(id, cookies)
+  await setCookies(id, cookies)
   await logActivity(user.id, "account.cookies_import", "account", id, { username: account.username, count })
   return NextResponse.json({ ok: true, count })
 }
@@ -46,7 +46,7 @@ export async function DELETE(_req: Request, { params }: { params: { id: string }
   if (!user) return NextResponse.json({ error: "not authenticated" }, { status: 401 })
   const id = Number(params.id)
   const account = await getAccount(id)
-  deleteCookies(id)
+  await deleteCookies(id)
   await logActivity(user.id, "account.cookies_clear", "account", id, { username: account?.username })
   return NextResponse.json({ ok: true })
 }

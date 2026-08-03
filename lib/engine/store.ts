@@ -87,6 +87,7 @@ export type Account = {
   status: string // "idle" | "running"
   pid: number | null // OS pid of the running browser runner, meaningful only on `host`
   host: string | null // hostname that launched it — a pid only makes sense on its own machine
+  cookies_json: string | null // imported session snapshot, shared via the DB so every operator's machine sees the same session
   created_at: string
   last_used_at: string | null
 }
@@ -205,6 +206,11 @@ async function ensureSchema(): Promise<void> {
     );
   `)
   await p.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS host TEXT;`)
+  // Session cookies used to be a local-only file per account, which meant a session
+  // imported on one operator's machine was invisible to everyone else's. Moving it
+  // into the DB makes it shared like everything else — every operator sees the same
+  // session for an account, no matter who launches it or from where.
+  await p.query(`ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cookies_json TEXT;`)
   await p.query(`
     CREATE TABLE IF NOT EXISTS projects (
       id SERIAL PRIMARY KEY,
@@ -412,6 +418,14 @@ export async function updateAccount(
   if (!sets.length) return getAccount(id)
   params.push(id)
   return q1<Account>(`UPDATE accounts SET ${sets.join(", ")} WHERE id = $${params.length} RETURNING *`, params)
+}
+
+export async function setAccountCookies(id: number, raw: unknown): Promise<void> {
+  await q("UPDATE accounts SET cookies_json = $1 WHERE id = $2", [JSON.stringify(raw), id])
+}
+
+export async function clearAccountCookies(id: number): Promise<void> {
+  await q("UPDATE accounts SET cookies_json = NULL WHERE id = $1", [id])
 }
 
 export async function deleteAccount(id: number): Promise<boolean> {

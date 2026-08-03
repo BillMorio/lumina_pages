@@ -2,7 +2,6 @@ import { NextResponse } from "next/server"
 import { currentUser } from "@/lib/engine/auth"
 import { listProfiles, createProfile, listAccounts, logActivity } from "@/lib/engine/store"
 import { runningIds } from "@/lib/engine/manager"
-import { hasCookies } from "@/lib/engine/cookies"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -14,10 +13,10 @@ export async function GET() {
   const profiles = await Promise.all(
     (await listProfiles()).map(async (p) => ({
       ...p,
-      accounts: (await listAccounts(p.id)).map((a) => ({
+      accounts: (await listAccounts(p.id)).map(({ cookies_json, ...a }) => ({
         ...a,
         running: live.has(a.id),
-        hasCookies: hasCookies(a.id),
+        hasCookies: !!cookies_json,
       })),
     })),
   )
