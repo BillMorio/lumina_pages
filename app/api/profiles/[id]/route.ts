@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { currentUser } from "@/lib/engine/auth"
 import { getProfile, updateProfile, deleteProfile, logActivity } from "@/lib/engine/store"
-import { generateDevice, FINGERPRINTS } from "@/lib/engine/fingerprints"
+import { generateDevice } from "@/lib/engine/fingerprints"
 import { isRunning, stopProfile, HOST } from "@/lib/engine/manager"
 import { parseProfileBody } from "@/lib/engine/validate"
 import { profileView } from "@/lib/engine/views"
@@ -35,11 +35,9 @@ export async function PUT(req: Request, { params }: { params: { id: string } }) 
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 })
   const patch: Parameters<typeof updateProfile>[1] = { ...parsed.data }
 
-  // A new device only on purpose: when asked, or when switching between
-  // Windows and Mac (a Mac can't keep a GeForce card).
-  const preset = parsed.data.fingerprint_preset ?? current.fingerprint_preset
-  const osChanged = FINGERPRINTS[preset]?.platform !== FINGERPRINTS[current.fingerprint_preset]?.platform
-  if (body.regenerate_device === true || osChanged) patch.fingerprint_json = JSON.stringify(generateDevice(preset))
+  // A new device only on purpose. (The language preset doesn't affect the
+  // device any more — every device has both a PC and a Mac variant.)
+  if (body.regenerate_device === true) patch.fingerprint_json = JSON.stringify(generateDevice())
 
   const updated = await updateProfile(id, patch)
   if (!updated) return NextResponse.json({ error: "not found" }, { status: 404 })

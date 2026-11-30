@@ -150,9 +150,10 @@ export default function ProfileModal({
             <div className="form-section">Device</div>
             <div className="field row2">
               <div>
-                <label>Device type</label>
+                <label>Language &amp; region</label>
                 <select value={form.fingerprint_preset} onChange={(e) => set("fingerprint_preset", e.target.value)}>
                   {PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
+                  {!PRESETS.some((p) => p.key === form.fingerprint_preset) && <option value={form.fingerprint_preset}>US English</option>}
                 </select>
               </div>
               <div>
@@ -176,7 +177,7 @@ export default function ProfileModal({
               </>
             ) : (
               <div className="field-hint" style={{ marginTop: -8, marginBottom: 14 }}>
-                A unique device (graphics card, CPU, canvas and audio fingerprints) is generated for this profile and kept for good. Leave timezone blank to match the IP.
+                A unique device (graphics card, CPU, canvas and audio fingerprints) is generated for this profile and kept for good, with a matching version for PCs and for Macs. The browser always shows the real Chrome version and operating system of the computer it opens on. Leave timezone blank to match the IP.
               </div>
             )}
 

@@ -107,10 +107,11 @@ export async function launchProfile(
     const fp = { ...resolveFingerprint(profile.fingerprint_preset) }
     fp.timezoneId = profile.timezone_override || ip.timezone || fp.timezoneId
 
-    // Profiles created before devices existed get one now, and keep it forever.
+    // Profiles without a device get one now; older single-OS devices are
+    // upgraded to PC + Mac (keeping what they had). Either way, kept forever.
     let device = parseDevice(profile.fingerprint_json)
-    if (!device) {
-      device = generateDevice(profile.fingerprint_preset)
+    if (!device) device = generateDevice()
+    if (!profile.fingerprint_json?.includes('"v":2')) {
       await updateProfile(profileId, { fingerprint_json: JSON.stringify(device) })
     }
 

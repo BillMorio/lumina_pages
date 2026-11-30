@@ -54,11 +54,10 @@ export type IpView = {
 }
 
 export const PRESETS = [
-  { key: "us-win", label: "US · Windows" },
-  { key: "us-mac", label: "US · Mac" },
-  { key: "gb-win", label: "UK · Windows" },
-  { key: "mx-win", label: "Mexico · Windows" },
-  { key: "ro-win", label: "Romania · Windows" },
+  { key: "us-win", label: "US English" },
+  { key: "gb-win", label: "UK English" },
+  { key: "mx-win", label: "Mexico · Spanish" },
+  { key: "ro-win", label: "Romania · Romanian" },
 ]
 
 // Common exit-location timezones for the pickers (free text is accepted too).
