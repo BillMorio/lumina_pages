@@ -33,6 +33,17 @@ export const HOST = hostname()
 const BEAT_EVERY_MS = 30_000
 const STALE_AFTER_MS = 120_000 // 4 missed beats
 const STARTING_GRACE_MS = 60_000
+const GRACEFUL_STOP_MS = 8_000
+
+// Live runner processes started by THIS server, by pid — kept on globalThis so
+// a dev hot-reload doesn't lose them. Lets Stop ask the browser to close
+// cleanly over IPC instead of killing it.
+type Runner = import("node:child_process").ChildProcess
+declare global {
+  // eslint-disable-next-line no-var
+  var __luminaRunners: Map<number, Runner> | undefined
+}
+const runners = (global.__luminaRunners ??= new Map<number, Runner>())
 
 function alive(pid: number): boolean {
   try {
@@ -124,6 +135,7 @@ export async function launchProfile(
       detached: false,
     })
     await updateProfile(profileId, { status: "running", pid: child.pid ?? null })
+    if (child.pid) runners.set(child.pid, child)
 
     const beat = setInterval(() => { heartbeat(profileId, HOST).catch(() => {}) }, BEAT_EVERY_MS)
 
@@ -141,6 +153,7 @@ export async function launchProfile(
       if (settled) return
       settled = true
       clearInterval(beat)
+      if (child.pid) runners.delete(child.pid)
       getProfile(profileId).then((cur) => {
         if (cur?.host === HOST && cur.pid === child.pid) releaseProfile(profileId, HOST)
       })
@@ -159,15 +172,29 @@ export async function stopProfile(profileId: number): Promise<{ ok: boolean; err
   if (!p || !p.host) return { ok: false, error: "Profile is not running" }
   if (p.host !== HOST) return { ok: false, error: inUseMessage(p) + ". Only that computer can close it." }
   if (p.pid) {
-    // Kill the runner AND its Chromium child tree. On Windows a plain kill
-    // orphans the browser — taskkill /T kills the tree.
-    if (process.platform === "win32") {
-      execFile("taskkill", ["/PID", String(p.pid), "/T", "/F"], () => {})
-    } else {
-      try {
-        process.kill(p.pid)
-      } catch {
-        /* already gone */
+    const pid = p.pid
+    // 1. Ask the browser to close itself cleanly (saves its session, no
+    //    "didn't shut down correctly" next time).
+    const child = runners.get(pid)
+    let exited = !alive(pid)
+    if (!exited && child?.connected) {
+      try { child.send({ type: "close" }) } catch { /* channel gone */ }
+      const deadline = Date.now() + GRACEFUL_STOP_MS
+      while (Date.now() < deadline && alive(pid)) await new Promise((r) => setTimeout(r, 250))
+      exited = !alive(pid)
+    }
+    // 2. Didn't close (or we have no channel to it): kill the runner AND its
+    //    Chromium tree. On Windows a plain kill orphans the browser — taskkill
+    //    /T kills the tree. Elsewhere SIGTERM lets the runner close cleanly.
+    if (!exited) {
+      if (process.platform === "win32") {
+        execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {})
+      } else {
+        try {
+          process.kill(pid, "SIGTERM")
+        } catch {
+          /* already gone */
+        }
       }
     }
   }
